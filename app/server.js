@@ -36,6 +36,76 @@ const PORT = Number(process.env.PORT) || 4000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_BODY_BYTES = 16 * 1024; // 16kb cap
 
+// ───────────────────────── client IP (proxy-aware) ─────────────────────────
+// By default we use the raw socket address (correct and un-spoofable for a
+// directly-exposed server). When the app runs BEHIND a trusted reverse proxy /
+// load balancer (the documented production model — see SECURITY.md), set
+// TRUST_PROXY=1 and we read the ORIGINAL client IP from X-Forwarded-For.
+//
+// SECURITY: X-Forwarded-For is client-controllable, so trusting it when the app
+// is directly exposed would let an attacker spoof a new IP per request and
+// defeat the rate limiter. We therefore only honor it when explicitly opted in,
+// i.e. when you've guaranteed a trusted proxy is the only thing that can reach
+// the app and that it overwrites/sets the header.
+const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
+
+function clientIp(req) {
+  const socketIp = (req.socket && req.socket.remoteAddress) || 'unknown';
+  if (!TRUST_PROXY) return socketIp;
+  const xff = req.headers && req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.length) {
+    // The left-most entry is the original client; proxies append their own.
+    const first = xff.split(',')[0].trim();
+    if (first) return first;
+  }
+  return socketIp;
+}
+
+// Mask an IP for logs so we record enough to spot abuse patterns without
+// storing a full address (privacy-conscious; IPs can be PII in some regimes).
+// IPv4: keep the first two octets (a.b.x.x). IPv6: keep the first block.
+function maskIp(ip) {
+  if (!ip || ip === 'unknown') return 'unknown';
+  // Normalize IPv4-mapped IPv6 (e.g. "::ffff:203.0.113.7") to its IPv4 form.
+  const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  if (mapped) ip = mapped[1];
+  if (ip === '::1') return 'localhost';
+  const v4 = ip.split('.');
+  if (v4.length === 4) return v4[0] + '.' + v4[1] + '.x.x'; // IPv4: a.b.x.x
+  if (ip.indexOf(':') >= 0) {
+    // IPv6: keep the first non-empty hextet group only.
+    const g = ip.split(':').filter(Boolean)[0];
+    return (g ? g : '0') + ':…';
+  }
+  return 'ip';
+}
+
+// ─────────────────────── security event logging ───────────────────────
+// Structured, PII-free logging of security-relevant events (rate-limit trips,
+// validation rejections, traversal/forbidden, not-found, method-not-allowed,
+// and unexpected 500s). We log the event type, status, method, route, and a
+// MASKED ip only — never request bodies, headers, or session contents. On by
+// default; set LOG_SECURITY=0 to silence (e.g. noisy local dev).
+const LOG_SECURITY = process.env.LOG_SECURITY !== '0' && process.env.LOG_SECURITY !== 'false';
+
+function logSecurityEvent(event, req, extra) {
+  if (!LOG_SECURITY) return;
+  const rec = {
+    ts: new Date().toISOString(),
+    evt: event,
+    method: (req && req.method) || '-',
+    // route only (query/body never logged)
+    route: req && req.url ? String(req.url).split('?')[0] : '-',
+    // Resolved client IP (honors the trusted proxy when TRUST_PROXY is set),
+    // masked for privacy — matches the IP the rate limiter keys on.
+    ip: maskIp(req ? clientIp(req) : 'unknown'),
+  };
+  if (extra && extra.status) rec.status = extra.status;
+  if (extra && extra.code) rec.code = extra.code;
+  // Single-line JSON so it's easy to ship to a log pipeline.
+  console.warn('[security] ' + JSON.stringify(rec));
+}
+
 // ───────────────────────────── rate limiting ─────────────────────────────
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_MAX = 120;
@@ -144,10 +214,21 @@ const MIME = {
 
 function serveStatic(req, res) {
   // Only GET/HEAD; map "/" to index.html. Prevent path traversal.
-  let rel = decodeURIComponent(req.url.split('?')[0]);
+  let rel;
+  try {
+    rel = decodeURIComponent(req.url.split('?')[0]);
+  } catch {
+    // Malformed percent-encoding (e.g. "%ZZ") — reject cleanly, don't 500.
+    logSecurityEvent('bad_request', req, { status: 400 });
+    return sendError(res, 400, 'Bad request.');
+  }
   if (rel === '/') rel = '/index.html';
   const filePath = path.normalize(path.join(PUBLIC_DIR, rel));
-  if (!filePath.startsWith(PUBLIC_DIR)) {
+  // Must resolve to a path strictly INSIDE PUBLIC_DIR. The trailing-separator
+  // guard prevents a sibling dir whose name is a prefix (e.g. "public-evil")
+  // from passing a naive startsWith check.
+  if (filePath !== PUBLIC_DIR && !filePath.startsWith(PUBLIC_DIR + path.sep)) {
+    logSecurityEvent('path_traversal', req, { status: 403 });
     return sendError(res, 403, 'Forbidden.');
   }
   fs.readFile(filePath, (err, data) => {
@@ -162,12 +243,20 @@ function serveStatic(req, res) {
 
 // ───────────────────────────── router ─────────────────────────────
 const requestHandler = async (req, res) => {
-  const ip = req.socket.remoteAddress || 'unknown';
+  const ip = clientIp(req);
   const url = req.url || '/';
   const method = req.method || 'GET';
 
+  // Consistent "reject + log" for the opaque validation failure used across
+  // every mutating route, so rejections are observable without duplicating code.
+  const rejectInvalid = () => {
+    logSecurityEvent('validation_reject', req, { status: 400, code: 'validation' });
+    return sendError(res, 400, 'Invalid request.', 'validation');
+  };
+
   try {
     if (rateLimited(ip)) {
+      logSecurityEvent('rate_limited', req, { status: 429, code: 'rate_limited' });
       return sendError(res, 429, 'Too many requests.', 'rate_limited');
     }
 
@@ -189,9 +278,9 @@ const requestHandler = async (req, res) => {
         const raw = await readBody(req, res);
         if (raw === null) return; // response already sent (too large / error)
         const parsed = parseJson(raw);
-        if (!parsed.ok) return sendError(res, 400, 'Invalid request.', 'validation');
+        if (!parsed.ok) return rejectInvalid();
         const v = validateStart(parsed.value);
-        if (!v.ok) return sendError(res, 400, 'Invalid request.', 'validation');
+        if (!v.ok) return rejectInvalid();
         return sendJson(res, 201, startGame(v.value));
       }
 
@@ -201,7 +290,7 @@ const requestHandler = async (req, res) => {
         const sessionId = gameMatch[1];
         const action = gameMatch[2]; // undefined | '/choose' | '/minigame'
         if (!isUuid(sessionId)) {
-          return sendError(res, 400, 'Invalid request.', 'validation');
+          return rejectInvalid();
         }
         if (method === 'GET' && !action) {
           return sendJson(res, 200, getView(sessionId));
@@ -210,31 +299,32 @@ const requestHandler = async (req, res) => {
           const raw = await readBody(req, res);
           if (raw === null) return; // response already sent (too large / error)
           const parsed = parseJson(raw);
-          if (!parsed.ok) return sendError(res, 400, 'Invalid request.', 'validation');
+          if (!parsed.ok) return rejectInvalid();
           const v = validateChoose(parsed.value);
-          if (!v.ok) return sendError(res, 400, 'Invalid request.', 'validation');
+          if (!v.ok) return rejectInvalid();
           return sendJson(res, 200, choose(sessionId, v.value));
         }
         if (method === 'POST' && action === '/minigame') {
           const raw = await readBody(req, res);
           if (raw === null) return; // response already sent (too large / error)
           const parsed = parseJson(raw);
-          if (!parsed.ok) return sendError(res, 400, 'Invalid request.', 'validation');
+          if (!parsed.ok) return rejectInvalid();
           const v = validateMiniGame(parsed.value);
-          if (!v.ok) return sendError(res, 400, 'Invalid request.', 'validation');
+          if (!v.ok) return rejectInvalid();
           return sendJson(res, 200, submitMiniGame(sessionId, v.value));
         }
         if (method === 'POST' && action === '/terminal') {
           const raw = await readBody(req, res);
           if (raw === null) return; // response already sent (too large / error)
           const parsed = parseJson(raw);
-          if (!parsed.ok) return sendError(res, 400, 'Invalid request.', 'validation');
+          if (!parsed.ok) return rejectInvalid();
           const v = validateTermProbe(parsed.value);
-          if (!v.ok) return sendError(res, 400, 'Invalid request.', 'validation');
+          if (!v.ok) return rejectInvalid();
           return sendJson(res, 200, classifyTerminal(sessionId, v.value));
         }
       }
 
+      logSecurityEvent('not_found', req, { status: 404, code: 'not_found' });
       return sendError(res, 404, 'Not found.', 'not_found');
     }
 
@@ -242,12 +332,17 @@ const requestHandler = async (req, res) => {
     if (method === 'GET' || method === 'HEAD') {
       return serveStatic(req, res);
     }
+    logSecurityEvent('method_not_allowed', req, { status: 405 });
     return sendError(res, 405, 'Method not allowed.');
   } catch (err) {
     if (err instanceof GameEngineError) {
+      // Domain-level rejection (e.g. bad_choice, event_mismatch, no_session) —
+      // log it as a security-relevant event (it's an invalid/forged intent).
+      logSecurityEvent('engine_reject', req, { status: 400, code: err.code });
       return sendError(res, 400, err.message, err.code);
     }
     // Unexpected: log server-side only, return nothing revealing.
+    logSecurityEvent('internal_error', req, { status: 500, code: 'internal' });
     console.error('[error]', err);
     return sendError(res, 500, 'Internal server error.', 'internal');
   }
