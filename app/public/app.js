@@ -443,10 +443,16 @@
     function diagnoseImport(raw) {
       const low = raw.toLowerCase();
 
+      // NOTE: these messages name WHAT is wrong (and may reference a single
+      // value the terminal already shows, like the facility name), but they must
+      // NEVER print the full assembled command. We always refer to the
+      // placeholder form `import <facility> --<role>` and point the player to the
+      // values shown above — they assemble the answer themselves.
+
       // 1) Angle brackets left in (typed the placeholders literally).
       if (/[<>]/.test(raw)) {
         return 'drop the < > brackets — they only mark placeholders. Type the ' +
-          'real values: import ' + fac + ' --' + role + '.';
+          'real facility and role shown above in their place.';
       }
 
       const parts = low.split(/\s+/).filter(Boolean);
@@ -458,19 +464,19 @@
           return 'looks like a typo of "import" — the command starts with ' +
             'exactly: import.';
         }
-        return 'the command must start with "import". Try: import ' + fac +
-          ' --' + role + '.';
+        return 'the command must start with "import", then your facility and ' +
+          '--your role (use the values shown above).';
       }
 
       // 3) No "--role" flag anywhere (e.g. "import water operator").
       if (low.indexOf('--') < 0) {
         // Did they include the role but forget the dashes?
         if (parts.indexOf(role) > 0) {
-          return 'your role needs the "--" prefix. Write --' + role +
-            ' (two dashes, no space), e.g. import ' + fac + ' --' + role + '.';
+          return 'your role needs the "--" prefix: two dashes immediately before ' +
+            'it, no space.';
         }
-        return 'missing the role flag. Add --' + role +
-          ' after the facility, e.g. import ' + fac + ' --' + role + '.';
+        return 'missing the role flag — add "--" followed by your role (shown ' +
+          'above) after the facility.';
       }
 
       // Pull out the facility token and the role token (after --) for typo checks.
@@ -479,31 +485,35 @@
       const roleToken = roleMatch ? roleMatch[1] : '';
 
       // 4) Facility misspelled (close to the right one) or is a different valid id.
+      //    We say the facility is off and point to the shown value, but don't
+      //    restate/assemble it for them.
       if (facToken && facToken !== fac) {
         if (editDistance(facToken, fac) <= 2) {
-          return 'check the facility spelling — it should be "' + fac + '".';
+          return 'close — check the spelling of the facility against the one ' +
+            'shown above.';
         }
-        return 'that\u2019s not your facility. It should be "' + fac +
-          '" (shown above).';
+        return 'that\u2019s not your facility — use the target facility shown above.';
       }
 
       // 5) Role misspelled or wrong.
       if (roleToken && roleToken !== role) {
         if (editDistance(roleToken, role) <= 2) {
-          return 'check the role spelling — it should be --' + role + '.';
+          return 'close — check the spelling of the role against the one shown ' +
+            'above.';
         }
-        return 'that\u2019s not your role. It should be --' + role + ' (shown above).';
+        return 'that\u2019s not your role — use the target role shown above (with ' +
+          'the -- prefix).';
       }
 
       // 6) A stray space inside the "--role" (e.g. "-- operator" or "- -operator").
       if (/--\s+/.test(low) || /-\s+-/.test(low)) {
-        return 'no space after the dashes — write --' + role +
-          ' (attached), e.g. import ' + fac + ' --' + role + '.';
+        return 'no space after the dashes — the "--" must attach directly to ' +
+          'your role, like --<role>.';
       }
 
       // 7) Fallback: structure looks off in a way we didn't pinpoint.
-      return 'the pieces don\u2019t line up. The exact form is: import ' + fac +
-        ' --' + role + ' (facility first, then --role).';
+      return 'the pieces don\u2019t line up. The form is: import <facility> ' +
+        '--<role> — facility first, then --role, using the values shown above.';
     }
 
     function checkPassword(raw) {
