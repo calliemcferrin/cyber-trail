@@ -115,6 +115,30 @@
     app.appendChild(box);
   }
 
+  // ------------------------- facility background -------------------------
+  // Each facility has a full-screen photo backdrop shown during its journey.
+  // On the title / selection screens we clear it so the hex rain shows instead.
+  const FACILITY_BG = {
+    water: 'water_plant.jpg',
+    power: 'electric_background.jpg',
+    gas: 'gasplant_background.jpg',
+    hospital: 'hospital_background.jpg',
+    government: 'government_background.jpg',
+  };
+  function setFacilityBackground(facilityId) {
+    const bg = document.getElementById('facility-bg');
+    if (!bg) return;
+    const file = facilityId && FACILITY_BG[facilityId];
+    if (file) {
+      // In the standalone build, data URIs are substituted for these filenames.
+      bg.style.backgroundImage = "url('" + file + "')";
+      bg.classList.add('active');
+    } else {
+      bg.classList.remove('active');
+      bg.style.backgroundImage = '';
+    }
+  }
+
   // ------------------------- state -------------------------
   // `taughtTerms` tracks which acronyms have already been explained INLINE this
   // playthrough. An acronym is highlighted with a popover the first stage it
@@ -128,6 +152,7 @@
 
   // ------------------------- screens -------------------------
   function titleScreen() {
+    setFacilityBackground(null); // hex rain on the title screen
     render([
       el('div', { class: 'center' }, [
         el('p', { class: 'eyebrow', text: '// INSERT COIN — CRITICAL INFRASTRUCTURE DIVISION' }),
@@ -164,6 +189,7 @@
   }
 
   function facilityScreen() {
+    setFacilityBackground(null); // no facility chosen yet → hex rain
     render([
       el('p', { class: 'eyebrow', text: '// STEP 1 OF 2 — SELECT FACILITY' }),
       el('h2', { class: 'subtitle', text: 'Choose a facility' }),
@@ -182,6 +208,7 @@
   }
 
   function roleScreen() {
+    setFacilityBackground(state.facilityId); // preview the chosen facility's backdrop
     render([
       el('p', { class: 'eyebrow', text: '// STEP 2 OF 2 — SELECT ROLE' }),
       el('h2', { class: 'subtitle', text: 'Choose your role' }),
@@ -813,6 +840,7 @@
   // ------------------------- journey / event -------------------------
   function journeyScreen() {
     const g = state.game;
+    setFacilityBackground(g && g.facilityId); // keep the facility backdrop up
     if (g.status !== 'in_progress' || !g.currentEvent) return endScreen();
     const ev = g.currentEvent;
     const keys = ['A', 'B', 'C', 'D'];

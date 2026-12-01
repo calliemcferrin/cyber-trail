@@ -40,16 +40,36 @@ function dataUri(file, mime) {
 const cyberBisonUri = dataUri('cyber-bison.png', 'image/png');
 const mascotUri = dataUri('mascot.png', 'image/png');
 
+// Facility background photos → data URIs (only those present on disk, so the
+// build never fails if an image is missing; a missing one simply falls back to
+// the hex rain for that facility).
+const FACILITY_IMG_FILES = [
+  'water_plant.jpg',
+  'electric_background.jpg',
+  'gasplant_background.jpg',
+  'hospital_background.jpg',
+  'government_background.jpg',
+];
+const facilityImgUris = {};
+for (const f of FACILITY_IMG_FILES) {
+  if (fs.existsSync(path.join(PUB, f))) facilityImgUris[f] = dataUri(f, 'image/jpeg');
+}
+
 const { FACILITIES, ROLES, EVENTS, eventsFor } = require('./content.js');
 const { GLOSSARY, glossaryFor } = require('./glossary.js');
 const mg = require('./minigames.js');
 
 // ---- Rewrite `public/app.js` for the standalone -------------------------
-// 1) The client loads logo images by filename (src: 'cyber-bison.png'); swap
-//    those for the inlined data URIs so the single file is fully offline.
+// 1) The client loads images by filename; swap those for the inlined data URIs
+//    so the single file is fully offline.
 let clientJs = appJs
   .replace(/'cyber-bison\.png'/g, JSON.stringify(cyberBisonUri))
   .replace(/'mascot\.png'/g, JSON.stringify(mascotUri));
+// Facility backgrounds: replace each bare filename literal in the FACILITY_BG
+// map with its data URI (present images only).
+for (const f in facilityImgUris) {
+  clientJs = clientJs.split("'" + f + "'").join(JSON.stringify(facilityImgUris[f]));
+}
 
 // ---- Inlined data + REAL logic (for the local API shim) -----------------
 const facilities = JSON.stringify(Object.values(FACILITIES));
@@ -101,6 +121,7 @@ ${css}
 </head>
 <body>
 <canvas id="matrix" aria-hidden="true"></canvas>
+<div id="facility-bg" aria-hidden="true"></div>
 <div class="crt" aria-hidden="true"></div>
 <div class="scanlines" aria-hidden="true"></div>
 <main id="app" class="screen">

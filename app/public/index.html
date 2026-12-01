@@ -8,6 +8,10 @@
   </head>
   <body>
     <canvas id="matrix" aria-hidden="true"></canvas>
+    <!-- Full-screen facility photo, shown once a facility is selected (set by
+         app.js). Sits above the matrix canvas and below the CRT/scanline
+         overlays so the game text stays readable. Empty = hex rain shows. -->
+    <div id="facility-bg" aria-hidden="true"></div>
     <div class="crt" aria-hidden="true"></div>
     <div class="scanlines" aria-hidden="true"></div>
 
