@@ -266,10 +266,11 @@ body::before {
   transition: border-color 0.15s, box-shadow 0.2s, transform 0.1s, background 0.15s;
 }
 .choice:hover, .choice:focus-visible {
-  border-color: var(--green);
-  border-left-color: var(--green);
-  background: rgba(16, 28, 22, 0.95);
-  box-shadow: 0 0 16px rgba(91, 255, 122, 0.35);
+  /* Selection highlight is BLUE (green is reserved for "correct/success"). */
+  border-color: var(--blue);
+  border-left-color: var(--blue);
+  background: rgba(14, 24, 34, 0.95);
+  box-shadow: 0 0 16px rgba(77, 181, 255, 0.35);
   transform: translateX(4px); outline: none;
 }
 .choice .key { font-family: var(--font-mono); color: var(--blue); font-weight: 700; margin-right: 0.7rem; }
@@ -425,7 +426,7 @@ body::before {
   padding: 0.4rem 0.7rem; transition: all 0.12s;
 }
 .mg-token:hover { border-color: var(--blue); }
-.mg-token.picked { border-style: solid; border-color: var(--green); background: rgba(91,255,122,0.14); color: #fff; box-shadow: 0 0 10px rgba(91,255,122,0.3); }
+.mg-token.picked { border-style: solid; border-color: var(--blue); background: rgba(77,181,255,0.16); color: #fff; box-shadow: 0 0 10px rgba(77,181,255,0.35); }
 
 /* pick practices */
 .mg-options { display: flex; flex-direction: column; gap: 0.5rem; }
@@ -435,8 +436,8 @@ body::before {
   border: 1px solid rgba(174,188,198,0.35); padding: 0.75rem 0.9rem; transition: all 0.12s;
 }
 .mg-option:hover { border-color: var(--blue); }
-.mg-option.picked { border-color: var(--green); background: rgba(91,255,122,0.12); }
-.mg-check { color: var(--green); font-family: var(--font-mono); }
+.mg-option.picked { border-color: var(--blue); background: rgba(77,181,255,0.14); }
+.mg-check { color: var(--blue); font-family: var(--font-mono); }
 
 /* sort messages */
 .mg-sort { display: flex; flex-direction: column; gap: 0.8rem; }
@@ -449,7 +450,7 @@ body::before {
   border: 1px solid rgba(174,188,198,0.4); padding: 0.45rem 0.6rem; transition: all 0.12s;
 }
 .mg-bin:hover { border-color: var(--blue); color: var(--text); }
-.mg-bin.sel { border-color: var(--green); color: #fff; background: rgba(91,255,122,0.14); box-shadow: 0 0 8px rgba(91,255,122,0.25); }
+.mg-bin.sel { border-color: var(--blue); color: #fff; background: rgba(77,181,255,0.16); box-shadow: 0 0 8px rgba(77,181,255,0.3); }
 
 /* order steps */
 .mg-order-chosen { display: flex; flex-direction: column; gap: 0.35rem; min-height: 1rem; }
@@ -749,26 +750,29 @@ img, svg { max-width: 100%; height: auto; }
 }
 
 /* ---------------------------- inline acronym popovers ---------------------------- */
-/* An acronym rendered inline in a prompt as a tappable chip. Uses a dotted
-   underline + accent so it reads as interactive without shouting. */
+/* Harder-concept context is ALWAYS purple — one consistent cue for "there's a
+   definition here," for every acronym (common and deep alike). */
 .acro {
   position: relative;
   display: inline;
   font: inherit;
-  color: var(--blue);
+  color: var(--purple);
   background: none;
   border: none;
   padding: 0;
   cursor: help;
   font-weight: 700;
-  border-bottom: 1px dotted var(--blue);
+  border-bottom: 1px dotted var(--purple);
   white-space: nowrap;
 }
-.acro:hover, .acro:focus-visible { color: var(--green); border-bottom-color: var(--green); outline: none; }
-/* The deeper OT/networking terms get a subtly stronger accent (purple) so they
-   read as "there's more here." */
-.acro-deep { color: var(--purple); border-bottom-color: var(--purple); }
-.acro-deep:hover, .acro-deep:focus-visible { color: var(--green); border-bottom-color: var(--green); }
+.acro:hover, .acro:focus-visible {
+  color: var(--purple);
+  border-bottom-style: solid;           /* strengthen underline on hover (stays purple) */
+  text-shadow: 0 0 8px rgba(169, 123, 255, 0.55);
+  outline: none;
+}
+/* .acro-deep kept as an alias so existing markup stays valid; same purple cue. */
+.acro-deep, .acro-deep:hover, .acro-deep:focus-visible { color: var(--purple); border-bottom-color: var(--purple); }
 
 /* The on-demand definition popover anchored to the chip. */
 .acro-pop {
@@ -782,18 +786,17 @@ img, svg { max-width: 100%; height: auto; }
   text-align: left;
   white-space: normal;
   background: rgba(8, 13, 20, 0.98);
-  border: 1px solid rgba(77, 181, 255, 0.55);
+  border: 1px solid rgba(169, 123, 255, 0.6);   /* purple, matching the chip */
   border-radius: 4px;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
   padding: 0.6rem 0.75rem;
   font-weight: 400;
 }
-.acro-deep .acro-pop { border-color: rgba(169, 123, 255, 0.6); }
 .acro-pop-term {
   display: block;
   font-family: var(--font-mono);
   font-weight: 700;
-  color: var(--green);
+  color: var(--purple);
   font-size: 0.86rem;
   letter-spacing: 0.04em;
   margin-bottom: 0.2rem;
