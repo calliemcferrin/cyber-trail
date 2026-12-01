@@ -10,13 +10,20 @@ artifact and a legitimate target for supervised penetration-testing exercises.
 ```
 ┌─────────────────────────┐        HTTPS (validated)        ┌──────────────────────────┐
 │  CLIENT (UNTRUSTED)      │  ───────────────────────────▶  │  SERVER (TRUST BOUNDARY)  │
-│  React SPA in browser    │                                 │  Express + TypeScript     │
-│  • renders game          │  ◀───────────────────────────  │  • validates ALL input    │
-│  • sends player intents  │        authoritative state      │  • advances game state    │
+│  Vanilla-JS app in       │                                 │  Node `node:http` server  │
+│  browser                 │  ◀───────────────────────────  │  (zero dependencies)      │
+│  • renders game          │        authoritative state      │  • validates ALL input    │
+│  • sends player intents  │                                 │  • advances game state    │
 │  • holds NO secrets      │                                 │  • computes score/outcome │
 └─────────────────────────┘                                 │  • rate limits & logs     │
                                                              └──────────────────────────┘
 ```
+
+> **Live runtime:** the shipped backend is the **zero-dependency** Node server in
+> `app/` (`node:http` + hand-rolled validation and security controls — no
+> Express, no helmet, no Zod). An earlier React/Express/TypeScript/Zod scaffold
+> exists under `client/`+`server/` as reference, but `app/` is what runs and what
+> a pen-tester should target.
 
 **Golden rule:** the client is never trusted. Anything the browser sends is
 treated as hostile until validated. The server is the single source of truth for
@@ -25,18 +32,22 @@ state tampering, which is exactly the boundary a pen-tester should probe.
 
 ## Controls (defense in depth)
 
-| Category               | Control                                                              |
+The table below describes the controls **as implemented in the live `app/`
+runtime** (hand-rolled, zero-dependency — not the aspirational Zod/helmet stack).
+
+| Category               | Control (as implemented in `app/`)                                   |
 |------------------------|----------------------------------------------------------------------|
-| Input validation       | Zod schemas on every request body/param; reject-by-default           |
-| Output handling        | React escaping; no `dangerouslySetInnerHTML` without sanitization    |
-| HTTP security headers   | `helmet` — CSP, HSTS, X-Content-Type-Options, frame-ancestors, etc.  |
-| CORS                   | Strict origin allow-list; no wildcard with credentials               |
-| Rate limiting          | Per-IP throttling to resist brute force / abuse / DoS                |
-| Secrets management     | `.env` only, git-ignored; no secrets in client bundle                |
-| Error handling         | Generic errors to client; detailed logs server-side; no stack leaks  |
-| State integrity        | Server-authoritative game state; signed/opaque session tokens        |
-| Dependency hygiene     | Pinned versions, minimal surface, `npm audit` in CI                  |
-| Logging                | Security-relevant events logged without secrets/PII                  |
+| Input validation       | Hand-rolled reject-by-default validators (`validate.js`) on every body/param; strict key whitelists; runs before any game logic |
+| Output handling        | Client builds DOM via `textContent`/`createElement` only — no `innerHTML` with server data, so content can't inject markup (XSS-safe) |
+| HTTP security headers  | Hand-set CSP (`default-src 'none'` for the API, strict `'self'` for the page), `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Cross-Origin-Resource-Policy`, `Permissions-Policy`; HSTS in production |
+| CORS / CSRF            | Same-origin policy by default; state-changing POSTs reject cross-site browser requests (`Sec-Fetch-Site`/`Origin` check); extra origins via `ALLOWED_ORIGINS`; no cookies used |
+| Rate limiting          | Per-IP sliding-window throttle (`RATE_MAX`/min); proxy-aware client IP via opt-in `TRUST_PROXY` (defaults to raw socket IP to avoid `X-Forwarded-For` spoofing) |
+| DoS hardening          | 16 KB bounded request bodies (clean 413); header/request/keep-alive timeouts (slow-loris) |
+| Secrets management     | No secrets in code or client bundle; config via env (`.env` git-ignored). The flavor import passwords are NOT a security control (documented) |
+| Error handling         | Generic opaque errors to the client; detailed logs server-side; no stack traces or internal paths leaked |
+| State integrity        | Server-authoritative game state, scoring, grading, win/lose; mini-game answer keys never sent to the client; opaque, cryptographically-random (`randomUUID`) session tokens |
+| Logging                | Structured, PII-free security-event logging (rate-limit trips, validation/engine rejects, 403 traversal/cross-origin, 404/405, 500) with masked IPs; `LOG_SECURITY=0` to silence |
+| Dependency hygiene     | **Zero runtime dependencies** (Node built-ins only) — no third-party supply chain to audit |
 
 ## OWASP Top 10 mapping
 

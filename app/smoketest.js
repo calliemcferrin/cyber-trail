@@ -4,11 +4,15 @@ const http = require('node:http');
 
 const BASE = { host: '127.0.0.1', port: Number(process.env.PORT) || 4000 };
 
-function req(method, path, body) {
+function req(method, path, body, extraHeaders) {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : null;
+    const headers = Object.assign(
+      data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {},
+      extraHeaders || {},
+    );
     const r = http.request(
-      { ...BASE, method, path, headers: data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {} },
+      { ...BASE, method, path, headers },
       (res) => {
         let buf = '';
         res.on('data', (c) => (buf += c));
@@ -82,6 +86,24 @@ function req(method, path, body) {
   const big = 'x'.repeat(20 * 1024);
   const oversize = await req('POST', '/api/game/start', { facilityId: big, roleId: 'operator' });
   check('oversized body rejected', oversize.status === 413 || oversize.status === 400, 'status=' + oversize.status);
+
+  // --- additional security regression checks ---
+
+  // Cross-site state-changing POST is blocked (CSRF guard).
+  const xorigin = await req('POST', '/api/game/start', { facilityId: 'water', roleId: 'operator' },
+    { Origin: 'http://evil.example', 'Sec-Fetch-Site': 'cross-site' });
+  check('cross-origin write blocked', xorigin.status === 403, 'status=' + xorigin.status);
+
+  // Same-origin POST still works (control for the above).
+  const sameorigin = await req('POST', '/api/game/start', { facilityId: 'water', roleId: 'operator' },
+    { Origin: 'http://127.0.0.1:' + BASE.port, 'Sec-Fetch-Site': 'same-origin' });
+  check('same-origin write allowed', sameorigin.status === 201, 'status=' + sameorigin.status);
+
+  // Unknown key inside a mini-game result is rejected (strict validation).
+  const s3 = (await req('POST', '/api/game/start', { facilityId: 'water', roleId: 'operator' })).json;
+  const badResult = await req('POST', '/api/game/' + s3.sessionId + '/minigame',
+    { eventId: s3.currentEvent.id, minigameId: 'x', result: { selected: ['t1'], evil: 1 } });
+  check('unknown result key rejected', badResult.status === 400 && badResult.json.code === 'validation', 'status=' + badResult.status);
 
   console.log('\n' + (failures === 0 ? 'ALL CHECKS PASSED ✅' : failures + ' CHECK(S) FAILED ❌'));
   process.exit(failures === 0 ? 0 : 1);
