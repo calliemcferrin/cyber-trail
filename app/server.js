@@ -106,25 +106,87 @@ function logSecurityEvent(event, req, extra) {
   console.warn('[security] ' + JSON.stringify(rec));
 }
 
+// ─────────────────────── same-origin / CSRF guard ───────────────────────
+// The client is served from the same origin as the API, so legitimate
+// state-changing requests are always same-origin. We reject cross-origin
+// writes as a lightweight CSRF defense (the app uses no cookies, so impact is
+// already low, but this fails closed and matches the documented policy).
+//
+// Checks are permissive-by-absence: non-browser clients (curl, the smoketest)
+// send no Origin/Sec-Fetch-Site and are allowed; a browser that DOES send a
+// cross-site Origin/Sec-Fetch-Site is rejected. Allowed cross-origins can be
+// configured via ALLOWED_ORIGINS (comma-separated) for legitimate API hosts.
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+function isCrossOriginWrite(req) {
+  const h = req.headers || {};
+  // Prefer the Fetch Metadata header when the browser sends it.
+  const site = h['sec-fetch-site'];
+  if (typeof site === 'string') {
+    // same-origin / same-site / none (direct navigation) are fine; only
+    // cross-site is treated as a potential CSRF.
+    if (site === 'cross-site') return !originAllowed(h.origin);
+    return false;
+  }
+  // Fall back to Origin: if present and not our host (and not allow-listed),
+  // treat as cross-origin. Absent Origin (non-browser client) → allowed.
+  const origin = h.origin;
+  if (!origin) return false;
+  if (originAllowed(origin)) return false;
+  // Compare the Origin's host to the request Host header.
+  try {
+    const originHost = new URL(origin).host;
+    return originHost !== h.host;
+  } catch {
+    return true; // malformed Origin → reject
+  }
+}
+
+function originAllowed(origin) {
+  return !!origin && ALLOWED_ORIGINS.indexOf(origin) >= 0;
+}
+
 // ───────────────────────────── rate limiting ─────────────────────────────
+// Sliding-window limiter: counts requests in the CURRENT and PREVIOUS fixed
+// window and weights the previous window by how much of it still overlaps the
+// trailing 60s. This smooths the classic fixed-window burst (where a client
+// could send RATE_MAX at the end of one window and RATE_MAX at the start of the
+// next). Still O(1) memory per IP, zero dependencies.
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_MAX = 120;
-const hits = new Map(); // ip -> { count, resetAt }
+const hits = new Map(); // ip -> { winStart, curr, prev }
 
 function rateLimited(ip) {
   const now = Date.now();
-  const rec = hits.get(ip);
-  if (!rec || now > rec.resetAt) {
-    hits.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return false;
+  const winStart = now - (now % RATE_WINDOW_MS);
+  let rec = hits.get(ip);
+  if (!rec) {
+    rec = { winStart, curr: 0, prev: 0 };
+    hits.set(ip, rec);
   }
-  rec.count += 1;
-  return rec.count > RATE_MAX;
+  if (winStart !== rec.winStart) {
+    // Advance: if exactly one window elapsed, this window's count becomes prev;
+    // if more than one elapsed, prev is stale → 0.
+    rec.prev = winStart - rec.winStart === RATE_WINDOW_MS ? rec.curr : 0;
+    rec.curr = 0;
+    rec.winStart = winStart;
+  }
+  // Weight the previous window by the fraction of it still inside the last 60s.
+  const elapsed = now - winStart;
+  const weightedPrev = rec.prev * (1 - elapsed / RATE_WINDOW_MS);
+  const estimate = rec.curr + weightedPrev;
+  if (estimate >= RATE_MAX) return true;
+  rec.curr += 1;
+  return false;
 }
-// Periodically prune the rate-limit map so it can't grow unbounded.
+// Periodically prune idle IPs so the map can't grow unbounded.
 setInterval(() => {
   const now = Date.now();
-  for (const [ip, rec] of hits) if (now > rec.resetAt) hits.delete(ip);
+  const cutoff = now - 2 * RATE_WINDOW_MS;
+  for (const [ip, rec] of hits) if (rec.winStart < cutoff) hits.delete(ip);
 }, RATE_WINDOW_MS).unref();
 
 // ───────────────────────────── helpers ─────────────────────────────
@@ -260,6 +322,13 @@ const requestHandler = async (req, res) => {
       return sendError(res, 429, 'Too many requests.', 'rate_limited');
     }
 
+    // CSRF / cross-origin guard on state-changing requests (all mutating API
+    // calls are POST). Fails closed on a cross-site browser request.
+    if (method === 'POST' && isCrossOriginWrite(req)) {
+      logSecurityEvent('cross_origin_blocked', req, { status: 403, code: 'forbidden' });
+      return sendError(res, 403, 'Forbidden.', 'forbidden');
+    }
+
     // API routes
     if (url.startsWith('/api/')) {
       const route = url.split('?')[0];
@@ -375,6 +444,16 @@ if (process.env.TLS_KEY_FILE && process.env.TLS_CERT_FILE) {
     );
   });
 }
+
+// DoS hardening: bound how long a client may take to send headers and the full
+// request, so a slow-loris (dribbling bytes to hold connections open) can't tie
+// up the server. Applies to both the HTTP and HTTPS listeners.
+//   - headersTimeout: max time to receive the complete request headers.
+//   - requestTimeout:  max time to receive the entire request.
+//   - keepAliveTimeout: idle keep-alive socket lifetime.
+server.headersTimeout = 15 * 1000;     // 15s to send headers
+server.requestTimeout = 30 * 1000;     // 30s for the whole request
+server.keepAliveTimeout = 10 * 1000;   // close idle keep-alive sockets after 10s
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {

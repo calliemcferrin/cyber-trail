@@ -85,6 +85,15 @@ function validateMiniGame(body) {
     if (result === null || typeof result !== 'object' || Array.isArray(result)) {
       return { ok: false };
     }
+    // Reject unknown keys inside `result` too (strict, like the other
+    // validators) — don't silently ignore unexpected fields.
+    const allowedResultKeys = [
+      'selected', 'order', 'assignments',
+      'level', 'steps', 'attempts', 'reveals', 'downgraded',
+    ];
+    if (Object.keys(result).some((k) => !allowedResultKeys.includes(k))) {
+      return { ok: false };
+    }
     if (result.selected !== undefined) {
       if (!isIdArray(result.selected)) return { ok: false };
       cleanResult.selected = result.selected;
