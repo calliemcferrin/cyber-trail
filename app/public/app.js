@@ -129,12 +129,15 @@
     const bg = document.getElementById('facility-bg');
     if (!bg) return;
     const file = facilityId && FACILITY_BG[facilityId];
+    // Tag the element with the facility id so per-facility image tuning
+    // (e.g. a touch of extra sharpen on specific photos) can be done in CSS.
+    bg.className = '';
     if (file) {
       // In the standalone build, data URIs are substituted for these filenames.
       bg.style.backgroundImage = "url('" + file + "')";
       bg.classList.add('active');
+      bg.classList.add('bg-' + facilityId);
     } else {
-      bg.classList.remove('active');
       bg.style.backgroundImage = '';
     }
   }

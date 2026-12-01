@@ -66,8 +66,18 @@ body {
   background-repeat: no-repeat;
   opacity: 0;
   transition: opacity 0.6s ease;
+  /* Lift every facility photo's brightness ~5%. */
+  filter: brightness(1.05);
 }
 #facility-bg.active { opacity: 1; }
+/* Hospital and power (electric_background.jpg) get a touch more crispness.
+   True convolution sharpening isn't a CSS primitive; a small contrast bump is
+   the standard, lightweight web approximation that reads as ~5% sharper — kept
+   together with the shared brightness lift. */
+#facility-bg.bg-hospital,
+#facility-bg.bg-power {
+  filter: brightness(1.05) contrast(1.05);
+}
 /* Darkening + green tint wash over the photo so it reads as a cyber-themed
    backdrop and never competes with the UI. */
 #facility-bg::after {
