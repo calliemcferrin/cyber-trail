@@ -944,3 +944,39 @@ img, svg { max-width: 100%; height: auto; }
 .term-walkthrough[open] > summary::before { content: "▾ "; }
 .term-walkthrough > summary:hover { color: var(--green-soft); }
 .term-walkthrough .term-guide { border-left: none; padding: 0 0.75rem 0.7rem; }
+
+/* ============================================================
+   MOBILE REFINEMENTS for the newer UI (phones & tablets)
+   The core responsive rules live above; these tidy up a few
+   recent additions so nothing clips or crowds on small screens.
+   ============================================================ */
+@media (max-width: 600px) {
+  /* Acronym popover: keep it on-screen (never clip off the right edge) and
+     let it use the full width. On a narrow viewport, span the content column
+     and align to the left of the screen rather than the chip. */
+  .acro-pop {
+    max-width: calc(100vw - 2rem);
+    left: 0;
+    right: auto;
+  }
+
+  /* "Why your meters moved" rows: stack band label above its effect so a long
+     "−18 Integrity, −6 Uptime" never gets squeezed. */
+  .meter-why-row { flex-wrap: wrap; gap: 0.15rem 0.6rem; }
+  .meter-why-band { min-width: 5.5rem; }
+
+  /* Funding / pick-practice options and sort rows already stack; make sure the
+     known-good reference and meter explainer read comfortably. */
+  .mg-knowngood, .meter-why { font-size: 0.95rem; }
+
+  /* Comfortable minimum tap target for the small inline/utility buttons. */
+  .term-reveal, .term-drop, .mg-bin, .mg-order-btn { min-height: 40px; }
+}
+
+/* Tablets (portrait, ~768px): the two-column game layout already collapses at
+   820px; just ensure the side-rail meters sit 2-up rather than a tall stack. */
+@media (min-width: 601px) and (max-width: 820px) {
+  .hud { flex-direction: row; flex-wrap: wrap; gap: 0.7rem; }
+  .hud .meter { flex: 1 1 45%; }
+  .hud-title { flex: 1 1 100%; }
+}
