@@ -417,6 +417,95 @@
       return (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
     }
 
+    // Levenshtein distance — used to detect a near-miss (typo) against the
+    // expected command word, facility, or role so we can say "did you mean…".
+    function editDistance(a, b) {
+      a = a || ''; b = b || '';
+      const m = a.length, n = b.length;
+      if (!m) return n;
+      if (!n) return m;
+      let prev = [];
+      for (let j = 0; j <= n; j++) prev[j] = j;
+      for (let i = 1; i <= m; i++) {
+        let cur = [i];
+        for (let j = 1; j <= n; j++) {
+          const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+          cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+        }
+        prev = cur;
+      }
+      return prev[n];
+    }
+
+    // Inspect a failed import command and return a SPECIFIC reason, so the player
+    // learns exactly what to fix (brackets, a typo, a missing --, wrong order,
+    // etc.) instead of a generic "that doesn't match". Returns a short string.
+    function diagnoseImport(raw) {
+      const low = raw.toLowerCase();
+
+      // 1) Angle brackets left in (typed the placeholders literally).
+      if (/[<>]/.test(raw)) {
+        return 'drop the < > brackets — they only mark placeholders. Type the ' +
+          'real values: import ' + fac + ' --' + role + '.';
+      }
+
+      const parts = low.split(/\s+/).filter(Boolean);
+      const first = parts[0] || '';
+
+      // 2) First word isn't "import" — is it a typo of it, or something else?
+      if (first !== 'import') {
+        if (editDistance(first, 'import') <= 2) {
+          return 'looks like a typo of "import" — the command starts with ' +
+            'exactly: import.';
+        }
+        return 'the command must start with "import". Try: import ' + fac +
+          ' --' + role + '.';
+      }
+
+      // 3) No "--role" flag anywhere (e.g. "import water operator").
+      if (low.indexOf('--') < 0) {
+        // Did they include the role but forget the dashes?
+        if (parts.indexOf(role) > 0) {
+          return 'your role needs the "--" prefix. Write --' + role +
+            ' (two dashes, no space), e.g. import ' + fac + ' --' + role + '.';
+        }
+        return 'missing the role flag. Add --' + role +
+          ' after the facility, e.g. import ' + fac + ' --' + role + '.';
+      }
+
+      // Pull out the facility token and the role token (after --) for typo checks.
+      const facToken = parts[1] && parts[1].indexOf('--') !== 0 ? parts[1] : '';
+      const roleMatch = low.match(/--\s*([a-z]+)/);
+      const roleToken = roleMatch ? roleMatch[1] : '';
+
+      // 4) Facility misspelled (close to the right one) or is a different valid id.
+      if (facToken && facToken !== fac) {
+        if (editDistance(facToken, fac) <= 2) {
+          return 'check the facility spelling — it should be "' + fac + '".';
+        }
+        return 'that\u2019s not your facility. It should be "' + fac +
+          '" (shown above).';
+      }
+
+      // 5) Role misspelled or wrong.
+      if (roleToken && roleToken !== role) {
+        if (editDistance(roleToken, role) <= 2) {
+          return 'check the role spelling — it should be --' + role + '.';
+        }
+        return 'that\u2019s not your role. It should be --' + role + ' (shown above).';
+      }
+
+      // 6) A stray space inside the "--role" (e.g. "-- operator" or "- -operator").
+      if (/--\s+/.test(low) || /-\s+-/.test(low)) {
+        return 'no space after the dashes — write --' + role +
+          ' (attached), e.g. import ' + fac + ' --' + role + '.';
+      }
+
+      // 7) Fallback: structure looks off in a way we didn't pinpoint.
+      return 'the pieces don\u2019t line up. The exact form is: import ' + fac +
+        ' --' + role + ' (facility first, then --role).';
+    }
+
     function checkPassword(raw) {
       if (gate.caseSensitive) return raw === gate.password;
       return raw.toLowerCase() === gate.password.toLowerCase();
@@ -465,13 +554,9 @@
         norm === normalize('import --' + role + ' ' + fac) ||
         norm === normalize('import ' + fac + ' -' + role);
       if (!ok) {
-        if (norm.indexOf('import') !== 0) {
-          print("command not found: " + raw.split(' ')[0] +
-            ' — start with "import", then your facility and --your role (see the values above).', 'term-dim');
-        } else {
-          print('import: that doesn\u2019t match — usage: import <facility> --<role>. ' +
-            'Check the facility and role shown above and fill them in (no angle brackets).', 'term-dim');
-        }
+        // Give a SPECIFIC reason for the common mistakes (brackets left in, a
+        // typo, a missing/`--`-less role, wrong order) instead of a generic error.
+        print('import: ' + diagnoseImport(raw), 'term-dim');
         input.value = '';
         input.focus();
         return;
